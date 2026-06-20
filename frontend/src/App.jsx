@@ -167,7 +167,7 @@ tbody tr:last-child td{border-bottom:none;}
 }
 `;
 
-const BASE_URL = 'http://localhost:5000/api';
+const BASE_URL = '/api';
 
 const api = async (endpoint, method = 'GET', body = null) => {
   const token = localStorage.getItem('klinik_token');
@@ -226,7 +226,7 @@ function Navbar({ user, setPage, setUser }) {
 
 function AuthPage({ setUser, setPage, mode }) {
   const [tab, setTab] = useState(mode || 'login');
-  const [form, setForm] = useState({ username: '', password: '', nama: '', role: 'admin' });
+  const [form, setForm] = useState({ username: '', password: '', nama: '', role: 'admin', secretCode: '' });
   const [alert, setAlert] = useState(null);
   const [loading, setLoading] = useState(false);
 
@@ -289,6 +289,12 @@ function AuthPage({ setUser, setPage, mode }) {
                 <option value="dokter">Dokter</option>
               </select>
             </div>
+            {(form.role === 'admin' || form.role === 'dokter') && (
+              <div className="form-group">
+                <label>Kode Otorisasi (Demo: klinik123)</label>
+                <input type="password" placeholder="Masukkan kode otorisasi" value={form.secretCode} onChange={e => setForm({...form, secretCode: e.target.value})} />
+              </div>
+            )}
             <button className="btn btn-primary" style={{width:'100%'}} onClick={handleRegister} disabled={loading}>{loading ? 'Loading...' : 'Buat Akun'}</button>
           </>
         )}
@@ -363,7 +369,7 @@ function HomePage({ setPage, user }) {
 }
 
 function AmbilPage({ setPage }) {
-  const [form, setForm] = useState({ nama: '', keluhan: '' });
+  const [form, setForm] = useState({ nama: '', keluhan: '', nik: '' });
   const [ticket, setTicket] = useState(null);
   const [stats, setStats] = useState({ dipanggil: null, menunggu: 0, total: 0 });
   const [loading, setLoading] = useState(false);
@@ -377,10 +383,12 @@ function AmbilPage({ setPage }) {
 
   const handleAmbil = async () => {
     if (!form.nama) return setAlert({ type: 'error', msg: 'Nama wajib diisi!' });
+    if (!form.nik) return setAlert({ type: 'error', msg: 'NIK wajib diisi!' });
+    if (!/^\d{16}$/.test(form.nik)) return setAlert({ type: 'error', msg: 'NIK harus berupa 16 digit angka!' });
     try {
       setLoading(true); setAlert(null);
       const data = await api('/antrian', 'POST', form);
-      setTicket(data); setForm({ nama: '', keluhan: '' });
+      setTicket(data); setForm({ nama: '', keluhan: '', nik: '' });
     } catch (err) { setAlert({ type: 'error', msg: err.message }); }
     finally { setLoading(false); }
   };
@@ -396,10 +404,21 @@ function AmbilPage({ setPage }) {
         <div className="summary-box"><div className="num num-mid">{stats.menunggu*5}</div><div className="lbl">Est. Tunggu (mnt)</div></div>
         <div className="summary-box"><div className="num num-gray">{stats.total}</div><div className="lbl">Total Antrian</div></div>
       </div>
-      {ticket && <div className="ticket-box"><div className="ticket-label">Nomor Antrian Anda</div><div className="ticket-num">A{ticket.nomor}</div><div className="ticket-name">{ticket.nama}</div></div>}
+      {ticket && (
+        <div className="ticket-box">
+          <div className="ticket-label">Nomor Antrian Anda</div>
+          <div className="ticket-num">A{ticket.nomor}</div>
+          <div className="ticket-name">{ticket.nama}</div>
+          <div style={{fontSize:12,color:'var(--teal-mid)',marginTop:8}}>NIK: {ticket.nik}</div>
+        </div>
+      )}
       {alert && <div className={`alert alert-${alert.type}`}>{alert.msg}</div>}
       <div className="card">
         <div className="card-title">📝 Form Pendaftaran</div>
+        <div className="form-group">
+          <label>NIK (16 Digit)</label>
+          <input placeholder="Masukkan 16 digit NIK" value={form.nik} onChange={e=>setForm({...form,nik:e.target.value})} />
+        </div>
         <div className="form-group"><label>Nama Lengkap</label><input placeholder="Masukkan nama lengkap" value={form.nama} onChange={e=>setForm({...form,nama:e.target.value})} /></div>
         <div className="form-group"><label>Keluhan</label><input placeholder="Keluhan utama (opsional)" value={form.keluhan} onChange={e=>setForm({...form,keluhan:e.target.value})} /></div>
         <div className="btn-row">
@@ -424,12 +443,13 @@ function AntrianPage({ setPage }) {
     catch (err) { setAlert({ type: 'error', msg: err.message }); }
     finally { setLoading(false); }
   };
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { load(); }, []);
 
   const panggil = async () => { try { await api('/antrian/panggil','POST'); load(); } catch(err){alert(err.message);} };
   const reset = async () => { if(!confirm('Reset semua antrian?'))return; try{await api('/antrian/reset','POST');load();}catch(err){alert(err.message);} };
   const hapus = async (id) => { if(!confirm('Hapus antrian ini?'))return; try{await api(`/antrian/${id}`,'DELETE');load();}catch(err){alert(err.message);} };
-  const openEdit = (item) => { setModal({type:'edit',item}); setEditForm({nama:item.nama,keluhan:item.keluhan||'',status:item.status}); };
+  const openEdit = (item) => { setModal({type:'edit',item}); setEditForm({nama:item.nama,keluhan:item.keluhan||'',status:item.status,nik:item.nik||''}); };
   const saveEdit = async () => { try{await api(`/antrian/${modal.item.id}`,'PUT',editForm);setModal(null);load();}catch(err){alert(err.message);} };
 
   const total=antrian.length, dipanggil=antrian.filter(a=>a.status==='Dipanggil').length, selesai=antrian.filter(a=>a.status==='Selesai').length;
@@ -461,7 +481,10 @@ function AntrianPage({ setPage }) {
         {loading?<div className="loading">Memuat...</div>:antrian.length===0?<div className="empty-state"><div className="icon">🗒️</div><p>Belum ada antrian</p></div>:antrian.map(a=>(
           <div key={a.id} className={`antrian-item ${a.status==='Dipanggil'?'dipanggil':a.status==='Selesai'?'selesai':''}`}>
             <div className="antrian-num-box">A{a.nomor}</div>
-            <div className="antrian-info"><div className="antrian-name">{a.nama}</div><div className="antrian-est">{a.keluhan&&`Keluhan: ${a.keluhan}`}</div></div>
+            <div className="antrian-info">
+              <div className="antrian-name">{a.nama} <span style={{fontSize:12,fontWeight:300,color:'var(--gray-400)'}}>(NIK: {a.nik || '-'})</span></div>
+              <div className="antrian-est">{a.keluhan&&`Keluhan: ${a.keluhan}`}</div>
+            </div>
             <span className={`badge badge-${a.status==='Dipanggil'?'call':a.status==='Selesai'?'done':'wait'}`}>{a.status}</span>
             <div className="antrian-actions">
               <button className="btn btn-warn btn-sm" onClick={()=>openEdit(a)}>✏️</button>
@@ -474,6 +497,7 @@ function AntrianPage({ setPage }) {
         <div className="modal-overlay" onClick={()=>setModal(null)}>
           <div className="modal" onClick={e=>e.stopPropagation()}>
             <div className="modal-header"><div className="modal-title">Edit Antrian A{modal.item.nomor}</div><button className="modal-close" onClick={()=>setModal(null)}>✕</button></div>
+            <div className="form-group"><label>NIK</label><input value={editForm.nik} onChange={e=>setEditForm({...editForm,nik:e.target.value})} /></div>
             <div className="form-group"><label>Nama</label><input value={editForm.nama} onChange={e=>setEditForm({...editForm,nama:e.target.value})} /></div>
             <div className="form-group"><label>Keluhan</label><input value={editForm.keluhan} onChange={e=>setEditForm({...editForm,keluhan:e.target.value})} /></div>
             <div className="form-group"><label>Status</label>
@@ -502,6 +526,7 @@ function PasienPage({ setPage }) {
     catch (err) { setAlert({type:'error',msg:err.message}); }
     finally { setLoading(false); }
   };
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(()=>{load();},[]);
 
   const openAdd = () => { setForm({nama:'',nik:'',tglLahir:'',jenisKelamin:'Laki-laki',alamat:'',noTelp:''}); setModal({type:'add'}); };
@@ -604,7 +629,10 @@ function DokterPage({ setPage, user }) {
         {loading?<div className="loading">Memuat...</div>:antrian.length===0?<div className="empty-state"><div className="icon">🩺</div><p>Belum ada pasien</p></div>:antrian.map(a=>(
           <div key={a.id} className={`antrian-item ${a.status==='Dipanggil'?'dipanggil':a.status==='Selesai'?'selesai':''}`}>
             <div className="antrian-num-box">A{a.nomor}</div>
-            <div className="antrian-info"><div className="antrian-name">{a.nama}</div><div className="antrian-est">{a.keluhan&&`Keluhan: ${a.keluhan}`}</div></div>
+            <div className="antrian-info">
+              <div className="antrian-name">{a.nama} <span style={{fontSize:12,fontWeight:300,color:'var(--gray-400)'}}>(NIK: {a.nik || '-'})</span></div>
+              <div className="antrian-est">{a.keluhan&&`Keluhan: ${a.keluhan}`}</div>
+            </div>
             <span className={`badge badge-${a.status==='Dipanggil'?'call':a.status==='Selesai'?'done':'wait'}`}>{a.status==='Dipanggil'?'Sedang Diperiksa':a.status}</span>
           </div>
         ))}

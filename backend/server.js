@@ -6,10 +6,10 @@ const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
 
 const app = express();
-const PORT = 5000;
-const JWT_SECRET = 'smartklinik_secret_2025';
+const PORT = process.env.PORT || 5000;
+const JWT_SECRET = process.env.JWT_SECRET || 'smartklinik_secret_2025';
 
-app.use(cors({ origin: 'http://localhost:5173' }));
+app.use(cors());
 app.use(express.json());
 
 // DATABASE
@@ -39,8 +39,12 @@ db.serialize(() => {
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nomor INTEGER NOT NULL, nama TEXT NOT NULL,
     keluhan TEXT DEFAULT '', status TEXT DEFAULT 'Menunggu',
+    nik TEXT DEFAULT '',
     created_at TEXT DEFAULT (datetime('now','localtime'))
   )`);
+  db.run(`ALTER TABLE antrian ADD COLUMN nik TEXT DEFAULT ''`, (err) => {
+    // Abaikan jika kolom nik sudah ada
+  });
   db.run(`CREATE TABLE IF NOT EXISTS pasien (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nama TEXT NOT NULL, nik TEXT NOT NULL UNIQUE,
@@ -74,8 +78,11 @@ const adminOnly = (req,res,next) => {
 // AUTH
 app.post('/api/auth/register', async (req,res) => {
   try {
-    const {nama,username,password,role} = req.body;
+    const {nama,username,password,role,secretCode} = req.body;
     if(!nama||!username||!password||!role) return res.status(400).json({message:'Semua field wajib diisi!'});
+    if((role === 'admin' || role === 'dokter') && secretCode !== 'klinik123') {
+      return res.status(403).json({message:'Kode otorisasi tidak valid!'});
+    }
     const existing = await get('SELECT id FROM users WHERE username=?',[username]);
     if(existing) return res.status(400).json({message:'Username sudah digunakan!'});
     await run('INSERT INTO users (nama,username,password,role) VALUES (?,?,?,?)',[nama,username,bcrypt.hashSync(password,10),role]);
@@ -102,20 +109,31 @@ app.get('/api/antrian', async (req,res) => {
 
 app.post('/api/antrian', async (req,res) => {
   try {
-    const {nama,keluhan} = req.body;
+    let {nama,keluhan,nik} = req.body;
     if(!nama) return res.status(400).json({message:'Nama wajib diisi!'});
+    if(!nik) return res.status(400).json({message:'NIK wajib diisi!'});
+
+    // Cek jika pasien sudah terdaftar, atau buat data baru
+    const patient = await get('SELECT * FROM pasien WHERE nik=?',[nik]);
+    if(patient) {
+      nama = patient.nama; // Gunakan nama terdaftar agar konsisten
+    } else {
+      await run('INSERT INTO pasien (nama,nik) VALUES (?,?)',[nama,nik]);
+    }
+
     const today = new Date().toISOString().split('T')[0];
-    const count = await get("SELECT COUNT(*) as total FROM antrian WHERE date(created_at)=?",[today]);
-    const nomor = count.total + 1;
-    const result = await run('INSERT INTO antrian (nomor,nama,keluhan,status) VALUES (?,?,?,?)',[nomor,nama,keluhan||'','Menunggu']);
+    const maxNomor = await get("SELECT MAX(nomor) as maxVal FROM antrian WHERE date(created_at)=?",[today]);
+    const nomor = (maxNomor.maxVal || 0) + 1;
+
+    const result = await run('INSERT INTO antrian (nomor,nama,keluhan,status,nik) VALUES (?,?,?,?,?)',[nomor,nama,keluhan||'','Menunggu',nik]);
     res.status(201).json(await get('SELECT * FROM antrian WHERE id=?',[result.lastID]));
   } catch(err){ res.status(500).json({message:err.message}); }
 });
 
 app.put('/api/antrian/:id', authMiddleware, async (req,res) => {
   try {
-    const {nama,keluhan,status} = req.body;
-    await run('UPDATE antrian SET nama=?,keluhan=?,status=? WHERE id=?',[nama,keluhan,status,req.params.id]);
+    const {nama,keluhan,status,nik} = req.body;
+    await run('UPDATE antrian SET nama=?,keluhan=?,status=?,nik=? WHERE id=?',[nama,keluhan,status,nik||'',req.params.id]);
     res.json(await get('SELECT * FROM antrian WHERE id=?',[req.params.id]));
   } catch(err){ res.status(500).json({message:err.message}); }
 });
@@ -182,4 +200,11 @@ app.delete('/api/pasien/:id', authMiddleware, adminOnly, async (req,res) => {
   catch(err){ res.status(500).json({message:err.message}); }
 });
 
-app.listen(PORT, () => console.log(`🚀 Server berjalan di http://localhost:${PORT}`));
+// Serve frontend build (React)
+app.use(express.static(path.join(__dirname, '../frontend/dist')));
+
+app.get(/^(?!\/api).*/, (req, res) => {
+  res.sendFile(path.join(__dirname, '../frontend/dist/index.html'));
+});
+
+app.listen(PORT, () => console.log(`🚀 Server berjalan di port ${PORT}`));
